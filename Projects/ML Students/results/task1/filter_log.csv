@@ -1,0 +1,9 @@
+step,rows,calls,puts,removed
+raw file,922180,438016,484164,0
+market open (VIX and index return published),921776,437799,483977,404
+DTE > 14,863397,405210,458187,58379
+0.05 <= |delta| <= 0.95,863397,405210,458187,0
+same option quoted on the next day in the file,511027,240172,270855,352370
+no trading session missing in between,508084,238801,269283,2943
+move of the underlying agrees with the index return,506434,238094,268340,1650
+features available (vol-of-vol warm-up),505627,237715,267912,807
