@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ivhedge"
+version = "0.1.0"
+description = "Delta hedging and implied-volatility dynamics with regime-gated neural networks"
+requires-python = ">=3.11"
+
+[tool.setuptools.packages.find]
+where = ["src"]

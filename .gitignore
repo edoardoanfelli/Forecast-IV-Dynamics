@@ -1,0 +1,21 @@
+# macOS
+.DS_Store
+
+# Python environment, caches and build metadata
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Downloaded and derived data: not redistributed here (the source dataset has no licence).
+# The project README explains how to download it again.
+Projects/*/data/
+
+# Papers: kept only locally, never tracked by git.
+Projects/*/References/
+ssrn-*.pdf
+A neural network approach to understanding implied volatility movements.pdf
+
+# Course material kept out of the public repository.
+Forecast_IV_*.docx
