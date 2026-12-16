@@ -9,8 +9,8 @@ The brief is [`Instructions.pdf`](Instructions.pdf) and is organised in five tas
 4. Delta-hedging enhancement via vega-scaled innovations
 5. Multi-task combined neural network
 
-The methodology follows Bloch and Jafarov (2026a, 2026b). Task 1 is implemented; the other tasks
-build on the same package.
+The methodology follows Bloch and Jafarov (2026a, 2026b). Tasks 1 and 2 are implemented; the other
+tasks build on the same package.
 
 ## Layout
 
@@ -21,6 +21,7 @@ src/ivhedge/         Python package shared by every task
   data.py            raw file -> modelling panel (pairing, filters, validation, cache)
   features.py        feature engineering and standardisation on the training window
   splits.py          rolling 36-month training / next-month test protocol
+  regimes.py         daily table, regime labels, regime classifiers and router constants (Task 2)
   plotting.py        chart style
 notebooks/           one script per task, in `# %%` cell format
 results/             tables and figures written by the scripts
@@ -102,6 +103,65 @@ time. 120 months give 84 test months, January 2013 to December 2019, with 416,57
 observations. Features are centred on the median and scaled by the standard deviation of each
 training window only, as in Bloch and Jafarov (2026b).
 
+## Task 2 in short
+
+The regime is a property of the day, so Task 2 works on a daily table (2,442 days, about 750 per
+training window) and not on the option panel, which would repeat the same market features some 200
+times a day. Features, all known at the close of day `d`: log VIX and its 1- and 5-day changes, the
+vol-of-vol of Task 1 and its 5-day change, the vol-of-vol of VIX changes, index return and its
+absolute value, realised volatility over 5 and 21 days, downside volatility and skewness over 21
+days, VIX minus realised volatility, the mean, absolute mean and cross-sectional dispersion of the
+IV innovations realised on `d`, and the at-the-money implied volatility.
+
+**Label.** Day `d` is turbulent when `VOV_d` exceeds the 80% quantile of `VOV` in the training
+window (so about 20% of the training days, and nothing from the test month). Robustness check:
+VIX at or above 19, the upper threshold of Cao et al. (2020). The threshold `0.005` of the snippet
+in the brief sits at the 85% quantile of our `VOV` (15% of the days above it).
+
+**Target.** `VOV_d` is a feature, so the target is the regime `h` trading days later, `R_{d+h}`.
+With `h = 1` it is the regime of the step on which the next innovation is realised, which is what
+the router needs; `h = 5` is the harder and more informative variant. A training day is used only
+if its label is observed by the first test day.
+
+**Models.** Two-state Markov persistence (`P(R_{d+h} | R_d)` from the training window); logistic
+regression on `VOV` alone, which is the router itself (`s = b1`, `tau = -b0 / b1`); ridge logistic
+regression on all the features (`C` chosen on validation log-loss, then refit); LDA with
+Ledoit-Wolf shrinkage; shallow gradient-boosted trees, chosen and recalibrated (Platt) on the
+validation part. No class weights: they would bias the probabilities, and the router uses the
+probability as a continuous weight. Within each 36-month window the last 20% of the days validate,
+with an embargo of 21 days before them because the rolling statistics on the two sides overlap.
+
+**Results** (pooled over the 84 test months, `results/task2/metrics.csv`):
+
+| Label | Model | PR-AUC | ROC-AUC | Brier | Log-loss |
+| --- | --- | ---: | ---: | ---: | ---: |
+| VOV, h=1 | persistence | 0.925 | 0.971 | 0.018 | 0.092 |
+| VOV, h=1 | logistic on VOV (router) | 0.986 | 0.995 | 0.018 | 0.073 |
+| VOV, h=1 | ridge logistic | 0.983 | 0.993 | 0.025 | 0.087 |
+| VOV, h=1 | boosted trees | 0.983 | 0.994 | 0.016 | 0.070 |
+| VOV, h=5 | persistence | 0.693 | 0.881 | 0.074 | 0.271 |
+| VOV, h=5 | logistic on VOV (router) | 0.877 | 0.949 | 0.064 | 0.240 |
+| VOV, h=5 | ridge logistic | 0.909 | 0.940 | 0.056 | 0.221 |
+| VOV, h=5 | boosted trees | 0.856 | 0.918 | 0.071 | 0.277 |
+| VIX, h=1 | persistence | 0.653 | 0.854 | 0.048 | 0.194 |
+| VIX, h=1 | ridge logistic | 0.872 | 0.975 | 0.041 | 0.133 |
+
+* One day ahead the regime changes on only 1.8% of the test days, so every model looks excellent
+  and the logistic regression on `VOV` alone is as good as anything else: for the router of
+  Tasks 3 and 5 a deterministic sigmoid on `VOV` is enough.
+* Five days ahead the extra features help: the ridge logistic regression has the best Brier score
+  and log-loss, and among the days that are still calm it ranks the coming turbulent days best
+  (PR-AUC 0.42 against a base rate of 0.05). Besides `VOV`, the largest coefficients are the
+  vol-of-vol of VIX, the variance-premium proxy, the 5-day change of `VOV` and the VIX level.
+* LDA is clearly behind one day ahead; the boosted trees do not beat the linear model.
+* Router constants (`results/task2/router_params.csv`, median over the 84 windows): one day ahead
+  `tau = 0.0045` and `s = 4,650` per unit of `VOV`, i.e. about 10 per standard deviation of `VOV`,
+  the sharpness of the snippet if `v` is standardised; five days ahead `tau = 0.0048` and a softer
+  `s = 2,020`.
+
+The out-of-sample probabilities of every model and label are cached in
+`data/processed/regime_probs.parquet` for the next tasks.
+
 ## Known limits of the sample
 
 **The sample is selected on the outcome.** The features never look ahead, but whether a row exists
@@ -151,6 +211,7 @@ command line, from this folder:
 
 ```bash
 ~/.venvs/ml-forecast-iv/bin/python notebooks/01_data_and_splits.py
+~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 2 minutes
 ```
 
 The Task 1 script also refreshes the panel cached in `data/processed/`, which the other tasks read:
