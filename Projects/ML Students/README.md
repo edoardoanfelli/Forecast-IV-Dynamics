@@ -158,8 +158,7 @@ run it again after changing `config.py`, `data.py` or `features.py`.
 
 ## References
 
-Local copies are in `../Forecast IV Dynamics/References/`; only the two with an open licence
-(Arratia et al., Hull and White) are tracked by git.
+Local copies are in `../Forecast IV Dynamics/References/`; the folder is not tracked by git.
 
 - Bloch, D. and Jafarov, I. (2026a). Neural-gated multi-state transition frameworks for semi-parametric convex hedging. Working paper, SSRN 6863858.
 - Bloch, D. and Jafarov, I. (2026b). A bounded double-gated framework for implied-volatility dynamics: structural anchoring and regime-specialised neural learning. Working paper, SSRN 7651539.
