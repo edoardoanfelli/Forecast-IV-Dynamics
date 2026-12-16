@@ -24,6 +24,7 @@ logistic regression adds the learned term ``linear(x)`` of the snippet in the br
 
 from __future__ import annotations
 
+import inspect
 import warnings
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -188,6 +189,28 @@ def logit_l2(w: WindowData) -> tuple[np.ndarray, dict]:
     return m.predict_proba(w.x_test)[:, 1], {"C": c, "coef": m.coef_[0].copy()}
 
 
+ENET_GRID = tuple((c, r) for c in LOGIT_GRID for r in (0.1, 0.5, 0.9))
+
+
+def _fit_enet(x: np.ndarray, y: np.ndarray, c: float, l1_ratio: float) -> LogisticRegression:
+    # Recent scikit-learn selects the penalty with ``l1_ratio`` alone; versions before 1.8 also
+    # need ``penalty="elasticnet"``.
+    extra = {"penalty": "elasticnet"} if "penalty" in inspect.signature(LogisticRegression).parameters else {}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        return LogisticRegression(C=c, l1_ratio=l1_ratio, solver="saga", max_iter=5000, tol=1e-4, **extra).fit(x, y)
+
+
+def logit_enet(w: WindowData) -> tuple[np.ndarray, dict]:
+    """Elastic-net logistic regression; C and l1_ratio chosen by validation log-loss, then refit."""
+    scores = {
+        cr: _logloss(w.y_val, _fit_enet(w.x_fit, w.y_fit, *cr).predict_proba(w.x_val)[:, 1]) for cr in ENET_GRID
+    }
+    c, r = min(scores, key=scores.get)
+    m = _fit_enet(w.x_train, w.y_train, c, r)
+    return m.predict_proba(w.x_test)[:, 1], {"C": c, "l1_ratio": r, "n_zero": int((m.coef_[0] == 0).sum())}
+
+
 def lda(w: WindowData) -> tuple[np.ndarray, dict]:
     """Linear discriminant analysis with Ledoit-Wolf shrinkage of the common covariance."""
     m = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(w.x_train, w.y_train)
@@ -219,6 +242,7 @@ MODELS: dict[str, Model] = {
     "persistence": persistence,
     "router_logit_v": router_logit,
     "logit_l2": logit_l2,
+    "logit_enet": logit_enet,
     "lda": lda,
     "gbm": gbm,
 }

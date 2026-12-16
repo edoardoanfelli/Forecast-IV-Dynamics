@@ -125,7 +125,8 @@ if its label is observed by the first test day.
 
 **Models.** Two-state Markov persistence (`P(R_{d+h} | R_d)` from the training window); logistic
 regression on `VOV` alone, which is the router itself (`s = b1`, `tau = -b0 / b1`); ridge logistic
-regression on all the features (`C` chosen on validation log-loss, then refit); LDA with
+regression on all the features (`C` chosen on validation log-loss, then refit); elastic-net
+logistic regression (`C` in 0.01-10 and `l1_ratio` in 0.1, 0.5, 0.9 chosen the same way); LDA with
 Ledoit-Wolf shrinkage; shallow gradient-boosted trees, chosen and recalibrated (Platt) on the
 validation part. No class weights: they would bias the probabilities, and the router uses the
 probability as a continuous weight. Within each 36-month window the last 20% of the days validate,
@@ -138,13 +139,16 @@ with an embargo of 21 days before them because the rolling statistics on the two
 | VOV, h=1 | persistence | 0.925 | 0.971 | 0.018 | 0.092 |
 | VOV, h=1 | logistic on VOV (router) | 0.986 | 0.995 | 0.018 | 0.073 |
 | VOV, h=1 | ridge logistic | 0.983 | 0.993 | 0.025 | 0.087 |
+| VOV, h=1 | elastic-net logistic | 0.986 | 0.995 | 0.021 | 0.076 |
 | VOV, h=1 | boosted trees | 0.983 | 0.994 | 0.016 | 0.070 |
 | VOV, h=5 | persistence | 0.693 | 0.881 | 0.074 | 0.271 |
 | VOV, h=5 | logistic on VOV (router) | 0.877 | 0.949 | 0.064 | 0.240 |
 | VOV, h=5 | ridge logistic | 0.909 | 0.940 | 0.056 | 0.221 |
+| VOV, h=5 | elastic-net logistic | 0.903 | 0.940 | 0.057 | 0.228 |
 | VOV, h=5 | boosted trees | 0.856 | 0.918 | 0.071 | 0.277 |
 | VIX, h=1 | persistence | 0.653 | 0.854 | 0.048 | 0.194 |
 | VIX, h=1 | ridge logistic | 0.872 | 0.975 | 0.041 | 0.133 |
+| VIX, h=1 | elastic-net logistic | 0.876 | 0.976 | 0.040 | 0.131 |
 
 * One day ahead the regime changes on only 1.8% of the test days, so every model looks excellent
   and the logistic regression on `VOV` alone is as good as anything else: for the router of
@@ -153,6 +157,8 @@ with an embargo of 21 days before them because the rolling statistics on the two
   and log-loss, and among the days that are still calm it ranks the coming turbulent days best
   (PR-AUC 0.42 against a base rate of 0.05). Besides `VOV`, the largest coefficients are the
   vol-of-vol of VIX, the variance-premium proxy, the 5-day change of `VOV` and the VIX level.
+* The elastic net is on par with the ridge: slightly better one day ahead and with the VIX label,
+  slightly worse five days ahead, so the L1 part buys sparsity but no accuracy.
 * LDA is clearly behind one day ahead; the boosted trees do not beat the linear model.
 * Router constants (`results/task2/router_params.csv`, median over the 84 windows): one day ahead
   `tau = 0.0045` and `s = 4,650` per unit of `VOV`, i.e. about 10 per standard deviation of `VOV`,
@@ -211,7 +217,7 @@ command line, from this folder:
 
 ```bash
 ~/.venvs/ml-forecast-iv/bin/python notebooks/01_data_and_splits.py
-~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 2 minutes
+~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 7 minutes
 ```
 
 The Task 1 script also refreshes the panel cached in `data/processed/`, which the other tasks read:
