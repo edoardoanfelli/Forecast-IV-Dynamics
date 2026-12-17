@@ -181,13 +181,13 @@ years) get the training frequency as a constant forecast.
 
 | Definition | Turbulent share | Changes per year | Mean spell (days) | Kappa vs VOV q80 | Best skill h=1 | Best skill h=5 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| VOV > q70 | 29% | 6.4 | 23 | 0.84 | +13% (trees) | +27% (ridge) |
-| VOV > q80 | 23% | 4.6 | 25 | 1.00 | +11% (trees) | +25% (ridge) |
+| VOV > q70 | 29% | 6.4 | 23 | 0.84 | +13% (trees) | +29% (ridge) |
+| VOV > q80 | 23% | 4.6 | 25 | 1.00 | +11% (trees) | +24% (ridge) |
 | VOV > q90 | 15% | 4.9 | 15 | 0.74 | -5% | +11% (router) |
 | VOV_VIX > q80 | 20% | 5.2 | 20 | 0.75 | -19% | +19% (LDA) |
 | VIX >= 13 | 65% | 27.1 | 12 | 0.23 | +10% (ridge) | +9% (ridge) |
 | VIX >= 19 | 13% | 13.0 | 5 | 0.46 | +16% (ridge) | +15% (ridge) |
-| VIX >= 25 | 3% | 3.8 | 3 | 0.16 | -10% | +3% |
+| VIX >= 25 | 3% | 3.8 | 3 | 0.16 | -14% | +3% (router) |
 | VOV > q80 or VIX >= 19 | 26% | 7.8 | 17 | 0.92 | -4% | +12% (ridge) |
 | HMM (log VIX, VOV) | 33% | 5.5 | 30 | 0.58 | +21% (HMM filter) | +7% (HMM filter) |
 
@@ -197,7 +197,7 @@ Skill is the Brier skill score of the best model against persistence (negative: 
   switches 27 times a year. VIX 25 is too rare to learn (74 of the 84 test months have no turbulent
   day). VIX 19 gives short spells (5 days on average): it follows the level, not the persistence.
 * The VOV definitions are persistent (spells of 15 to 25 days) and five days ahead the ridge
-  logistic regression beats persistence by about 25% with the 70% and 80% quantiles.
+  logistic regression beats persistence by 24% to 29% with the 80% and 70% quantiles.
 * The HMM finds longer and more frequent turbulent periods (a third of the days, 63% of 2016),
   driven more by the VIX level than by VOV (kappa 0.58 with the VOV label). One day ahead its own
   filter is the best forecast of all; five days ahead the gain shrinks. Its states are re-estimated

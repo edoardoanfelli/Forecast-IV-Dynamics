@@ -246,8 +246,12 @@ LOGIT_GRID = (0.01, 0.1, 1.0, 10.0)
 
 
 def _can_select(w: WindowData) -> bool:
-    """Hyper-parameters are chosen on validation only if both parts hold both classes."""
-    return len(np.unique(w.y_fit)) == 2 and len(np.unique(w.y_val)) == 2
+    """Hyper-parameters are chosen on validation only if the fit part holds both classes.
+
+    A validation part with one class still scores the candidates (log-loss penalises the
+    probability given to the absent class), so it is kept.
+    """
+    return len(np.unique(w.y_fit)) == 2
 
 
 def logit_l2(w: WindowData) -> tuple[np.ndarray, dict]:
