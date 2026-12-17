@@ -22,6 +22,7 @@ src/ivhedge/         Python package shared by every task
   features.py        feature engineering and standardisation on the training window
   splits.py          rolling 36-month training / next-month test protocol
   regimes.py         daily table, regime labels, regime classifiers and router constants (Task 2)
+  hmm.py             two-state Gaussian HMM with forward filtering only (Task 2)
   plotting.py        chart style
 notebooks/           one script per task, in `# %%` cell format
 results/             tables and figures written by the scripts
@@ -165,6 +166,45 @@ with an embargo of 21 days before them because the rolling statistics on the two
   the sharpness of the snippet if `v` is standardised; five days ahead `tau = 0.0048` and a softer
   `s = 2,020`.
 
+### Regime definitions
+
+The same protocol runs on a grid of definitions, one and five days ahead
+(`results/task2/definitions_*.csv`, `definitions_by_year.png`, `hmm_regime.png`): VOV above its
+70%, 80% or 90% training quantile; the vol-of-vol of daily VIX changes above its 80% quantile;
+VIX at or above 13, 19 or 25; VOV above its 80% quantile or VIX at or above 19; and the filtered
+state of a two-state Gaussian HMM on standardised log VIX and VOV, estimated by EM on each training
+window (`ivhedge.hmm`, written in numpy so that only filtered probabilities ever label a day; the
+turbulent state is the one with the higher mean VIX). The HMM forecast
+`P(S_{d+h} | data to d) = filtered_d A^h` is scored as an extra model. The elastic net is left out
+of the grid for run time. Windows whose training labels hold a single class (VIX 13 and 25 in some
+years) get the training frequency as a constant forecast.
+
+| Definition | Turbulent share | Changes per year | Mean spell (days) | Kappa vs VOV q80 | Best skill h=1 | Best skill h=5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| VOV > q70 | 29% | 6.4 | 23 | 0.84 | +13% (trees) | +27% (ridge) |
+| VOV > q80 | 23% | 4.6 | 25 | 1.00 | +11% (trees) | +25% (ridge) |
+| VOV > q90 | 15% | 4.9 | 15 | 0.74 | -5% | +11% (router) |
+| VOV_VIX > q80 | 20% | 5.2 | 20 | 0.75 | -19% | +19% (LDA) |
+| VIX >= 13 | 65% | 27.1 | 12 | 0.23 | +10% (ridge) | +9% (ridge) |
+| VIX >= 19 | 13% | 13.0 | 5 | 0.46 | +16% (ridge) | +15% (ridge) |
+| VIX >= 25 | 3% | 3.8 | 3 | 0.16 | -10% | +3% |
+| VOV > q80 or VIX >= 19 | 26% | 7.8 | 17 | 0.92 | -4% | +12% (ridge) |
+| HMM (log VIX, VOV) | 33% | 5.5 | 30 | 0.58 | +21% (HMM filter) | +7% (HMM filter) |
+
+Skill is the Brier skill score of the best model against persistence (negative: no model beats it).
+
+* VIX 13 is not a regime but the median of the VIX: two days in three are "turbulent" and the label
+  switches 27 times a year. VIX 25 is too rare to learn (74 of the 84 test months have no turbulent
+  day). VIX 19 gives short spells (5 days on average): it follows the level, not the persistence.
+* The VOV definitions are persistent (spells of 15 to 25 days) and five days ahead the ridge
+  logistic regression beats persistence by about 25% with the 70% and 80% quantiles.
+* The HMM finds longer and more frequent turbulent periods (a third of the days, 63% of 2016),
+  driven more by the VIX level than by VOV (kappa 0.58 with the VOV label). One day ahead its own
+  filter is the best forecast of all; five days ahead the gain shrinks. Its states are re-estimated
+  in each window, so their meaning drifts: the mean VIX of the calm state is about 13 in the median window but up to 18 in some.
+* This only screens the definitions. The choice belongs to Tasks 3 and 4, through the accuracy of
+  the IV forecast and of the hedge.
+
 The out-of-sample probabilities of every model and label are cached in
 `data/processed/regime_probs.parquet` for the next tasks.
 
@@ -217,7 +257,7 @@ command line, from this folder:
 
 ```bash
 ~/.venvs/ml-forecast-iv/bin/python notebooks/01_data_and_splits.py
-~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 7 minutes
+~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 8 minutes
 ```
 
 The Task 1 script also refreshes the panel cached in `data/processed/`, which the other tasks read:

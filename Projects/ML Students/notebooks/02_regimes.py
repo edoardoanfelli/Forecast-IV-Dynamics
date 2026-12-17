@@ -131,7 +131,109 @@ print("Ridge logistic regression, 5 days ahead, standardised coefficients across
 print(coef_summary.round(3).to_string())
 
 # %% [markdown]
-# ## 5. Figures
+# ## 5. Regime definitions
+#
+# The same protocol on a grid of definitions, one and five days ahead:
+#
+# * VOV above its 70%, 80% or 90% training quantile;
+# * the vol-of-vol of daily VIX changes above its 80% training quantile;
+# * VIX at or above 13, 19 or 25 (13 and 19 are the thresholds of Cao et al., 2020);
+# * VOV above its 80% quantile or VIX at or above 19;
+# * the filtered state of a two-state Gaussian HMM on standardised log VIX and VOV, estimated on
+#   each training window (`ivhedge.hmm`); its own forecast `P(S_{d+h} | data to d) = filtered @ A^h`
+#   is scored as an extra model, `hmm_filter`.
+#
+# The elastic net is left out of the grid: it costs most of the run time and matches the ridge.
+# Raw accuracy is not comparable across definitions, because their frequency and persistence
+# differ; the Brier skill score against persistence is. None of this chooses the definition: that
+# is the job of Tasks 3 and 4, through the accuracy of the IV forecast and of the hedge.
+
+# %%
+from joblib import Parallel, delayed  # noqa: E402
+
+GRID_MODELS = {k: rg.MODELS[k] for k in ("persistence", "router_logit_v", "logit_l2", "lda", "gbm")}
+DEFINITIONS = [
+    *(rg.LabelSpec(kind="vov", quantile=q) for q in (0.7, 0.8, 0.9)),
+    rg.LabelSpec(kind="vov_vix", quantile=0.8),
+    *(rg.LabelSpec(kind="vix", vix_level=v) for v in (13.0, 19.0, 25.0)),
+    rg.LabelSpec(kind="vov_or_vix", quantile=0.8, vix_level=19.0),
+    rg.LabelSpec(kind="hmm"),
+]
+DEFINITIONS = [
+    rg.LabelSpec(kind=g.kind, quantile=g.quantile, vix_level=g.vix_level, horizon=h)
+    for h in (1, 5)
+    for g in DEFINITIONS
+]
+grid_runs = Parallel(n_jobs=-1)(delayed(rg.run_rolling)(days, spec, GRID_MODELS) for spec in DEFINITIONS)
+grid = dict(zip([g.name for g in DEFINITIONS], grid_runs))
+
+# %%
+reference = grid[rg.LabelSpec(kind="vov", quantile=0.8, horizon=1).name][0]["state"]
+rows, years = [], []
+for spec in DEFINITIONS:
+    if spec.horizon != 1:
+        continue
+    pred = grid[spec.name][0]
+    rows.append({"definition": spec.rule} | rg.definition_profile(pred, reference))
+    years.append(pred.groupby(pred.index.year)["state"].mean().rename(spec.rule))
+profiles = pd.DataFrame(rows).set_index("definition")
+by_year_share = pd.concat(years, axis=1).T
+profiles.to_csv(OUT / "definitions_profile.csv")
+by_year_share.to_csv(OUT / "definitions_turbulent_share_by_year.csv")
+print(profiles.round(3).to_string())
+print("\nShare of turbulent test days by year:")
+print(by_year_share.round(2).to_string())
+
+# %%
+grid_tables = []
+for spec in DEFINITIONS:
+    pred = grid[spec.name][0]
+    names = [*GRID_MODELS, *(["hmm_filter"] if "p_hmm_filter" in pred else [])]
+    for group, frame in (("all", pred), ("calm today", pred[pred["state"] == 0])):
+        t = rg.metrics_table(frame, models=names).assign(group=group)
+        t["brier_skill"] = rg.brier_skill(t)
+        grid_tables.append(t.assign(definition=spec.rule, horizon=spec.horizon))
+grid_metrics = pd.concat(grid_tables, ignore_index=True)
+cols = ["definition", "horizon", "group", "model", "positive_rate", "pr_auc", "roc_auc", "brier", "brier_skill", "log_loss"]
+grid_metrics = grid_metrics[cols + ["balanced_acc", "f1", "n"]]
+grid_metrics.to_csv(OUT / "definitions_metrics.csv", index=False)
+best = grid_metrics[(grid_metrics["group"] == "all") & (grid_metrics["model"] != "persistence")]
+best = best.loc[best.groupby(["definition", "horizon"])["brier_skill"].idxmax()]
+summary = best.set_index(["horizon", "definition"])[["positive_rate", "model", "pr_auc", "brier", "brier_skill"]]
+print("Best model of each definition (Brier skill score against persistence):")
+print(summary.sort_index().round(3).to_string())
+
+# %%
+fig, ax = plt.subplots(figsize=(9, 4.2))
+image = ax.imshow(by_year_share.to_numpy(), cmap="Blues", vmin=0, vmax=1, aspect="auto")
+ax.set_xticks(range(by_year_share.shape[1]), by_year_share.columns)
+ax.set_yticks(range(by_year_share.shape[0]), by_year_share.index)
+for i in range(by_year_share.shape[0]):
+    for j in range(by_year_share.shape[1]):
+        v = by_year_share.iat[i, j]
+        ax.text(j, i, f"{v:.0%}", ha="center", va="center", fontsize=8, color="white" if v > 0.55 else "black")
+ax.grid(False)
+ax.set_title("Share of turbulent test days by year and definition")
+fig.colorbar(image, ax=ax, fraction=0.03)
+fig.tight_layout()
+save_figure(fig, OUT / "definitions_by_year.png")
+
+# %%
+hmm_pred = grid[rg.LabelSpec(kind="hmm", horizon=1).name][0]
+fig, (top, bottom) = plt.subplots(2, 1, figsize=(10, 4.6), sharex=True)
+top.plot(hmm_pred.index, hmm_pred["VIX"], color=BLUE, lw=1.1)
+top.fill_between(hmm_pred.index, hmm_pred["VIX"].min(), hmm_pred["VIX"].max(), where=hmm_pred["state"] == 1,
+                 color=GRID, step="post", label="HMM turbulent (filtered)")  # fmt: skip
+top.set_title("VIX and filtered HMM regime (test days)")
+top.legend(loc="upper left")
+bottom.plot(hmm_pred.index, hmm_pred["p_hmm_filter"], color=ORANGE, lw=1.0)
+bottom.set_title("HMM probability of the turbulent state next day")
+bottom.set_ylim(0, 1)
+fig.tight_layout()
+save_figure(fig, OUT / "hmm_regime.png")
+
+# %% [markdown]
+# ## 6. Figures
 
 # %%
 pred, par = results["main"]
@@ -171,10 +273,10 @@ save_figure(fig, OUT / "calibration.png")
 
 # %%
 fig, ax = plt.subplots(figsize=(6.5, 3.6))
-grid = np.linspace(0.001, 0.01, 200)
+v_grid = np.linspace(0.001, 0.01, 200)
 for key, color in (("main", BLUE), ("h5", ORANGE)):
     tau, s = results[key][1][["router_tau", "router_s"]].median()
-    ax.plot(grid, rg.routing_weight(grid, tau, s), color=color, label=f"{SPECS[key].name}: tau={tau:.4f}")
+    ax.plot(v_grid, rg.routing_weight(v_grid, tau, s), color=color, label=f"{SPECS[key].name}: tau={tau:.4f}")
 ax.axvline(cfg.SNIPPET_TAU, color=INK_MUTED, lw=1, ls="--")
 ax.set_title("Fitted router rho(v; tau, s), median over the windows")
 ax.set_xlabel("VOV")
@@ -183,12 +285,13 @@ fig.tight_layout()
 save_figure(fig, OUT / "router_curve.png")
 
 # %% [markdown]
-# ## 6. Probabilities for the next tasks
+# ## 7. Probabilities for the next tasks
 #
 # Out-of-sample probabilities of every model, label and test day, cached for Tasks 3 and 5.
 
 # %%
-cache = pd.concat({key: pred for key, (pred, _) in results.items()}, names=["spec", "DATE"]).reset_index()
+runs = {k: v[0] for k, v in grid.items()} | {SPECS[key].name: pred for key, (pred, _) in results.items()}
+cache = pd.concat(runs, names=["spec", "DATE"]).reset_index()
 cfg.REGIME_PATH.parent.mkdir(parents=True, exist_ok=True)
 cache.to_parquet(cfg.REGIME_PATH, index=False)
 print(f"{len(cache):,} rows written to {cfg.REGIME_PATH.relative_to(cfg.PROJECT_DIR)}")

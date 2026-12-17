@@ -47,6 +47,7 @@ from sklearn.metrics import (
 
 from . import config as cfg
 from .features import WindowScaler
+from .hmm import GaussianHMM
 
 ANNUAL = np.sqrt(252.0)
 
@@ -104,30 +105,87 @@ def daily_features(panel: pd.DataFrame, daily: pd.DataFrame) -> pd.DataFrame:
 # --- labels ----------------------------------------------------------------------
 
 
+HMM_FEATURES = ["LOG_VIX", "VOV"]
+
+
 @dataclass(frozen=True)
 class LabelSpec:
-    """How turbulent days are defined and how far ahead the regime is predicted."""
+    """How turbulent days are defined and how far ahead the regime is predicted.
 
-    kind: str = "vov"          # "vov": VOV above a training quantile; "vix": VIX at or above a level
-    quantile: float = cfg.REGIME_QUANTILE  # for "vov"
-    vix_level: float = cfg.REGIME_VIX    # for "vix" (Cao, Chen and Hull, 2020)
+    ``kind``:
+
+    * ``vov``: VOV above its ``quantile`` in the training window;
+    * ``vov_vix``: the vol-of-vol of daily VIX changes above its ``quantile`` in the training window;
+    * ``vix``: VIX at or above the fixed ``vix_level``;
+    * ``vov_or_vix``: either of the two previous rules (``vov`` with ``quantile``, ``vix`` with ``vix_level``);
+    * ``hmm``: filtered state of a two-state Gaussian HMM on standardised log VIX and VOV, estimated
+      on the training window; the turbulent state is the one with the higher mean log VIX.
+    """
+
+    kind: str = "vov"
+    quantile: float = cfg.REGIME_QUANTILE
+    vix_level: float = cfg.REGIME_VIX
     horizon: int = 1           # trading days ahead
 
     @property
+    def rule(self) -> str:
+        return {
+            "vov": f"VOV>q{self.quantile:.2f}",
+            "vov_vix": f"VOV_VIX>q{self.quantile:.2f}",
+            "vix": f"VIX>={self.vix_level:g}",
+            "vov_or_vix": f"VOV>q{self.quantile:.2f} or VIX>={self.vix_level:g}",
+            "hmm": "HMM(logVIX, VOV)",
+        }[self.kind]
+
+    @property
     def name(self) -> str:
-        rule = f"VOV>q{self.quantile:.2f}" if self.kind == "vov" else f"VIX>={self.vix_level:g}"
-        return f"{rule}, h={self.horizon}"
+        return f"{self.rule}, h={self.horizon}"
 
-    def threshold(self, train_days: pd.DataFrame) -> float:
-        if self.kind == "vov":
-            return float(train_days["VOV"].quantile(self.quantile))
-        return self.vix_level
+    def fit_state(self, train: pd.DataFrame, days: pd.DataFrame) -> tuple[pd.Series, dict, pd.Series | None]:
+        """Regime of every day (1 = turbulent) with parameters estimated on ``train`` only.
 
-    def state(self, days: pd.DataFrame, tau: float) -> pd.Series:
-        """Regime of each day: 1 when turbulent."""
+        Returns the state, the fitted parameters and, for the HMM, its own forecast
+        ``P(S_{d+h} = turbulent | data up to d)``; ``None`` otherwise.
+        """
         if self.kind == "vov":
-            return (days["VOV"] > tau).astype(int)
-        return (days["VIX"] >= tau).astype(int)
+            tau = float(train["VOV"].quantile(self.quantile))
+            return (days["VOV"] > tau).astype(int), {"tau": tau}, None
+        if self.kind == "vov_vix":
+            tau = float(train["VOV_VIX"].quantile(self.quantile))
+            return (days["VOV_VIX"] > tau).astype(int), {"tau": tau}, None
+        if self.kind == "vix":
+            return (days["VIX"] >= self.vix_level).astype(int), {"tau": self.vix_level}, None
+        if self.kind == "vov_or_vix":
+            tau = float(train["VOV"].quantile(self.quantile))
+            state = (days["VOV"] > tau) | (days["VIX"] >= self.vix_level)
+            return state.astype(int), {"tau": tau}, None
+        if self.kind == "hmm":
+            return self._hmm_state(train, days)
+        raise ValueError(f"unknown regime definition {self.kind!r}")
+
+    def _hmm_state(self, train: pd.DataFrame, days: pd.DataFrame) -> tuple[pd.Series, dict, pd.Series]:
+        scaler = WindowScaler.fit(train[HMM_FEATURES].to_numpy(dtype=np.float64))
+        x_train = scaler.transform(train[HMM_FEATURES].to_numpy(dtype=np.float64)).astype(np.float64)
+        # Start EM from the split of the training days at the median of log VIX.
+        init = (x_train[:, 0] > np.median(x_train[:, 0])).astype(int)
+        model = GaussianHMM.fit(x_train, init)
+        turbulent = int(np.argmax(model.mu[:, 0]))
+
+        # Filter forward from the first training day; each day only sees itself and the past.
+        later = days.loc[days.index >= train.index[0]]
+        x = scaler.transform(later[HMM_FEATURES].to_numpy(dtype=np.float64)).astype(np.float64)
+        filtered = model.filter(x)
+        p_now = pd.Series(filtered[:, turbulent], index=later.index).reindex(days.index)
+        p_ahead = pd.Series(model.predict_ahead(filtered, self.horizon)[:, turbulent], index=later.index)
+        state = (p_now > 0.5).astype(float).where(p_now.notna())
+        info = {
+            "hmm_stay_calm": model.A[1 - turbulent, 1 - turbulent],
+            "hmm_stay_turbulent": model.A[turbulent, turbulent],
+            "hmm_mean_vix_calm": float(np.exp(model.mu[1 - turbulent, 0] * scaler.scale_[0] + scaler.center_[0])),
+            "hmm_mean_vix_turbulent": float(np.exp(model.mu[turbulent, 0] * scaler.scale_[0] + scaler.center_[0])),
+            "hmm_iter": model.n_iter,
+        }
+        return state, info, p_ahead.reindex(days.index)
 
 
 # --- models ----------------------------------------------------------------------
@@ -165,6 +223,12 @@ class WindowData:
 Model = Callable[[WindowData], tuple[np.ndarray, dict]]
 
 
+def constant(w: WindowData) -> tuple[np.ndarray, dict]:
+    """Training frequency of the turbulent regime, used when the training labels hold one class."""
+    rate = float(np.clip(w.y_train.mean(), 1e-3, 1 - 1e-3))
+    return np.full(len(w.x_test), rate), {"constant": True}
+
+
 def persistence(w: WindowData) -> tuple[np.ndarray, dict]:
     """Two-state Markov chain: P(R_{d+h} = 1 | R_d) estimated on the training window."""
     p = np.array([w.y_train[w.s_train == k].mean() if (w.s_train == k).any() else w.y_train.mean() for k in (0, 1)])
@@ -181,10 +245,17 @@ def router_logit(w: WindowData) -> tuple[np.ndarray, dict]:
 LOGIT_GRID = (0.01, 0.1, 1.0, 10.0)
 
 
+def _can_select(w: WindowData) -> bool:
+    """Hyper-parameters are chosen on validation only if both parts hold both classes."""
+    return len(np.unique(w.y_fit)) == 2 and len(np.unique(w.y_val)) == 2
+
+
 def logit_l2(w: WindowData) -> tuple[np.ndarray, dict]:
     """Ridge logistic regression on all daily features; C chosen by validation log-loss, then refit."""
-    scores = {c: _logloss(w.y_val, _fit_logit(w.x_fit, w.y_fit, c).predict_proba(w.x_val)[:, 1]) for c in LOGIT_GRID}
-    c = min(scores, key=scores.get)
+    c = 1.0
+    if _can_select(w):
+        scores = {c: _logloss(w.y_val, _fit_logit(w.x_fit, w.y_fit, c).predict_proba(w.x_val)[:, 1]) for c in LOGIT_GRID}
+        c = min(scores, key=scores.get)
     m = _fit_logit(w.x_train, w.y_train, c)
     return m.predict_proba(w.x_test)[:, 1], {"C": c, "coef": m.coef_[0].copy()}
 
@@ -203,10 +274,12 @@ def _fit_enet(x: np.ndarray, y: np.ndarray, c: float, l1_ratio: float) -> Logist
 
 def logit_enet(w: WindowData) -> tuple[np.ndarray, dict]:
     """Elastic-net logistic regression; C and l1_ratio chosen by validation log-loss, then refit."""
-    scores = {
-        cr: _logloss(w.y_val, _fit_enet(w.x_fit, w.y_fit, *cr).predict_proba(w.x_val)[:, 1]) for cr in ENET_GRID
-    }
-    c, r = min(scores, key=scores.get)
+    c, r = 1.0, 0.5
+    if _can_select(w):
+        scores = {
+            cr: _logloss(w.y_val, _fit_enet(w.x_fit, w.y_fit, *cr).predict_proba(w.x_val)[:, 1]) for cr in ENET_GRID
+        }
+        c, r = min(scores, key=scores.get)
     m = _fit_enet(w.x_train, w.y_train, c, r)
     return m.predict_proba(w.x_test)[:, 1], {"C": c, "l1_ratio": r, "n_zero": int((m.coef_[0] == 0).sum())}
 
@@ -229,12 +302,16 @@ def gbm(w: WindowData) -> tuple[np.ndarray, dict]:
             random_state=cfg.SEED, **params,
         ).fit(w.x_fit, w.y_fit)  # fmt: skip
 
+    if len(np.unique(w.y_fit)) < 2:
+        return constant(w)
     fitted = [make(p) for p in GBM_GRID]
     scores = [_logloss(w.y_val, m.predict_proba(w.x_val)[:, 1]) for m in fitted]
     best = int(np.argmin(scores))
-    if len(np.unique(w.y_val)) < 2:
+    if len(np.unique(w.y_val)) < 2:  # no recalibration possible
         return fitted[best].predict_proba(w.x_test)[:, 1], {"gbm": best, "calibrated": False}
-    cal = CalibratedClassifierCV(FrozenEstimator(fitted[best]), method="sigmoid").fit(w.x_val, w.y_val)
+    with warnings.catch_warnings():  # the frozen estimator makes the cross-validation warning moot
+        warnings.simplefilter("ignore", UserWarning)
+        cal = CalibratedClassifierCV(FrozenEstimator(fitted[best]), method="sigmoid").fit(w.x_val, w.y_val)
     return cal.predict_proba(w.x_test)[:, 1], {"gbm": best, "calibrated": True}
 
 
@@ -285,12 +362,11 @@ def run_rolling(
     dates = days.index
     for train_mask, test_mask, month in month_windows(dates):
         train, test = days.loc[train_mask], days.loc[test_mask]
-        tau = spec.threshold(train)
-        state_all = spec.state(days, tau)
+        state_all, label_info, own_forecast = spec.fit_state(train, days)
         label_all = state_all.shift(-spec.horizon)
         label_date = pd.Series(dates, index=dates).shift(-spec.horizon)
 
-        keep = label_date.loc[train.index] <= test.index[0]
+        keep = (label_date.loc[train.index] <= test.index[0]) & state_all.loc[train.index].notna()
         train = train.loc[keep.to_numpy()]
         y_train = label_all.loc[train.index].to_numpy(dtype=int)
         n_val = int(round(val_share * len(train)))
@@ -305,7 +381,7 @@ def run_rolling(
             x_train=x_train, y_train=y_train,
             x_test=scaler.transform(test[cols].to_numpy(dtype=np.float64)),
             v_train=train["VOV"].to_numpy(), v_test=test["VOV"].to_numpy(),
-            s_train=state_all.loc[train.index].to_numpy(), s_test=state_all.loc[test.index].to_numpy(),
+            s_train=state_all.loc[train.index].to_numpy(dtype=int), s_test=state_all.loc[test.index].to_numpy(dtype=int),
         )  # fmt: skip
 
         out = pd.DataFrame(
@@ -319,9 +395,13 @@ def run_rolling(
             },
             index=test.index,
         )
-        row = {"test_month": str(month), "tau": tau, "train_days": len(train), "train_rate": y_train.mean()}
+        row = {"test_month": str(month), "train_days": len(train), "train_rate": y_train.mean()} | label_info
+        if own_forecast is not None:
+            out["p_hmm_filter"] = own_forecast.loc[test.index]
+        single_class = len(np.unique(y_train)) < 2
         for name, model in models.items():
-            p, info = model(w)
+            # With one class in the training labels, no classifier can be fitted.
+            p, info = constant(w) if single_class and name != "persistence" else model(w)
             out[f"p_{name}"] = p
             for k, v in info.items():
                 if k == "coef":
@@ -376,3 +456,41 @@ def transition_rate(pred: pd.DataFrame) -> float:
 def routing_weight(v: np.ndarray, tau: float, s: float) -> np.ndarray:
     """rho(v; tau, s) = 1 / (1 + exp(-s (v - tau)))."""
     return 1.0 / (1.0 + np.exp(-s * (np.asarray(v) - tau)))
+
+
+# --- comparison of regime definitions ---------------------------------------------
+
+
+def spell_lengths(state: pd.Series) -> pd.Series:
+    """Lengths, in trading days, of the uninterrupted turbulent spells of a 0/1 series."""
+    s = state.astype(int)
+    starts = (s.diff().fillna(s.iloc[0]) != 0).cumsum()
+    runs = s.groupby(starts).agg(["first", "size"])
+    return runs.loc[runs["first"] == 1, "size"]
+
+
+def cohen_kappa(a: pd.Series, b: pd.Series) -> float:
+    """Agreement between two 0/1 labelings beyond what their base rates imply."""
+    a, b = a.astype(int).to_numpy(), b.astype(int).to_numpy()
+    observed = (a == b).mean()
+    expected = a.mean() * b.mean() + (1 - a.mean()) * (1 - b.mean())
+    return float((observed - expected) / (1 - expected)) if expected < 1 else np.nan
+
+
+def definition_profile(pred: pd.DataFrame, reference: pd.Series) -> dict:
+    """How a regime definition behaves on the test days: frequency, persistence, agreement."""
+    state = pred["state"]
+    spells = spell_lengths(state)
+    return {
+        "turbulent_share": state.mean(),
+        "regime_changes_per_year": float((state.diff().abs() > 0).sum() / (len(state) / 252)),
+        "mean_turbulent_spell": spells.mean() if len(spells) else np.nan,
+        "kappa_vs_reference": cohen_kappa(state, reference.reindex(state.index)),
+        "months_without_turbulence": int((pred.groupby("test_month")["state"].max() == 0).sum()),
+    }
+
+
+def brier_skill(table: pd.DataFrame, baseline: str = "persistence") -> pd.Series:
+    """1 - Brier(model) / Brier(baseline) within each group of a metrics table."""
+    base = table.loc[table["model"] == baseline].set_index("group")["brier"]
+    return 1.0 - table["brier"] / table["group"].map(base)
