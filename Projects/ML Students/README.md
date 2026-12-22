@@ -157,8 +157,8 @@ with an embargo of 21 days before them because the rolling statistics on the two
 * One day ahead the regime changes on only 1.8% of the test days, so every model looks excellent
   and the logistic regression on `VOV` alone is as good as anything else: for the router of
   Tasks 3 and 5 a deterministic sigmoid on `VOV` is enough.
-* Appendix, five days ahead: the extra features help: the ridge logistic regression has the best Brier score
-  and log-loss, and among the days that are still calm it ranks the coming turbulent days best
+* Appendix, five days ahead: the extra features help. The ridge logistic regression has the best
+  Brier score and log-loss, and among the days that are still calm it ranks the coming turbulent days best
   (PR-AUC 0.42 against a base rate of 0.05). Besides `VOV`, the largest coefficients are the
   vol-of-vol of VIX, the variance-premium proxy, the 5-day change of `VOV` and the VIX level.
 * The elastic net is on par with the ridge: slightly better one day ahead and with the VIX label,
@@ -226,8 +226,7 @@ The out-of-sample probabilities of every model and label are cached in
 the 1,738 main labels recompute exactly from `VOV` and the training quantile of each window;
 truncating the data at the end of a test month leaves the past features, the probabilities of the
 persistence, logistic and LDA models for that month and the HMM filtered states unchanged, so
-nothing looks ahead; the elastic
-net is seeded, so the run is reproducible.
+nothing looks ahead; the elastic net is seeded, so the run is reproducible.
 
 ## Known limits of the sample
 
