@@ -10,10 +10,10 @@ __pycache__/
 
 # Downloaded and derived data: not redistributed here (the source dataset has no licence).
 # The project README explains how to download it again.
-Projects/*/data/
+data/
 
 # Papers: kept only locally, never tracked by git.
-Projects/*/References/
+References/
 ssrn-*.pdf
 A neural network approach to understanding implied volatility movements.pdf
 

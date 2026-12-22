@@ -335,14 +335,14 @@ is carried forward on them.
 
 ## Environment
 
-Python 3.12 with the packages in [`requirements.txt`](../../requirements.txt) at the repository root.
+Python 3.12 with the packages in [`requirements.txt`](requirements.txt).
 The virtual environment is kept outside the repository, so that it never ends up in a cloud-synced folder.
 From the repository root:
 
 ```bash
 python3.12 -m venv ~/.venvs/ml-forecast-iv
 ~/.venvs/ml-forecast-iv/bin/pip install -r requirements.txt
-~/.venvs/ml-forecast-iv/bin/pip install -e "Projects/ML Students"
+~/.venvs/ml-forecast-iv/bin/pip install -e .
 ```
 
 In VS Code, open the repository root and install the recommended extensions (Python and Jupyter);
@@ -366,7 +366,7 @@ again.
 
 ## References
 
-Local copies are in `../Forecast IV Dynamics/References/`; the folder is not tracked by git.
+Local copies are in `Forecast IV Dynamics/References/`; the folder is not tracked by git.
 
 - Bloch, D. and Jafarov, I. (2026a). Neural-gated multi-state transition frameworks for semi-parametric convex hedging. Working paper, SSRN 6863858.
 - Bloch, D. and Jafarov, I. (2026b). A bounded double-gated framework for implied-volatility dynamics: structural anchoring and regime-specialised neural learning. Working paper, SSRN 7651539.
