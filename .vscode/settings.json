@@ -1,8 +1,8 @@
 {
   "python.defaultInterpreterPath": "${env:HOME}/.venvs/ml-forecast-iv/bin/python",
   "python.terminal.activateEnvironment": true,
-  "python.analysis.extraPaths": ["Projects/ML Students/src"],
-  "jupyter.notebookFileRoot": "${workspaceFolder}/Projects/ML Students",
+  "python.analysis.extraPaths": ["src"],
+  "jupyter.notebookFileRoot": "${workspaceFolder}",
   "files.exclude": {
     "**/__pycache__": true,
     "**/*.egg-info": true,
