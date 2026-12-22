@@ -9,7 +9,7 @@ The brief is [`Instructions.pdf`](Instructions.pdf) and is organised in five tas
 4. Delta-hedging enhancement via vega-scaled innovations
 5. Multi-task combined neural network
 
-The methodology follows Bloch and Jafarov (2026a, 2026b). Tasks 1 and 2 are implemented; the other
+The methodology follows Bloch and Jafarov (2026a, 2026b). Tasks 1 to 3 are implemented; the other
 tasks build on the same package.
 
 ## Layout
@@ -24,6 +24,7 @@ src/ivhedge/         Python package shared by every task
   regimes.py         daily table, regime labels, regime classifiers and router constants (Task 2)
   hmm.py             two-state Gaussian HMM with forward filtering only (Task 2)
   router.py          PyTorch sigmoid router of the brief, VolatilityRegimeRouter (Task 2)
+  innovation.py      structural, ridge and neural-gated models of the IV innovation (Task 3)
   plotting.py        chart style
 notebooks/           one script per task, in `# %%` cell format
 results/             tables and figures written by the scripts
@@ -235,6 +236,76 @@ truncating the data at the end of a test month leaves the past features, the pro
 persistence, logistic and LDA models for that month and the HMM filtered states unchanged, so
 nothing looks ahead; the elastic net is seeded, so the run is reproducible.
 
+## Task 3 in short
+
+**Two questions, never mixed.** The structural term of the brief, `A_d * dS`, uses the move of the
+index over the same interval as the target, while the features stop one day earlier. The script
+therefore runs two experiments with the same protocol:
+
+* `forecast` (main): every input is known at the close of `t`, and the Hull-White quadratic uses the
+  return already observed at `t`. It measures how well tomorrow's innovation can be predicted.
+* `response`: every model also sees `DS / S` over the interval of the target, and the structural
+  model is the actual Hull-White relation. It measures how the IV reacts to the index, which is what
+  the hedge of Task 4 needs. It is not a forecast.
+
+**Models**, for calls and puts separately, with the six features of the brief:
+
+| Model | Definition |
+| --- | --- |
+| `structural` | `x / sqrt(T) * (a + b delta + c delta^2)`, OLS on the innovation |
+| `structural_hw` | same form, coefficients from the hedging error as in Hull and White (`response` only) |
+| `ridge` | linear in the features (plus the structural regressors in `response`), penalty chosen on validation |
+| `free` | network of the snippet without the gate |
+| `residual` | structural forecast plus a network trained on `zeta` |
+| `gated` | snippet of the brief: `struct + G(X) * (ml - struct)`, trained jointly |
+| `gated_vov_weight` | `gated`, with the turbulent days (VOV above its training 80% quantile) counting double |
+| `constant_blend` | one constant weight between `structural` and `free`, chosen on validation |
+| `regime_blend` | separate quiet and turbulent networks mixed by the Task 2 router (`forecast` only) |
+
+**Choices the brief and the papers leave open.** Trunk of 32-32 ELU units; Adam, learning rate 0.001,
+weight decay 1e-5, batches of 2,048, at most 40 epochs with patience 5; the last 20% of the days of
+each window validate, then the network is refitted on the whole window for the same number of epochs;
+forecasts averaged over 3 seeds. In the Huber loss every day has the same total weight, whatever its
+number of options, and the threshold is `1.345 * 1.4826 * MAD` of the structural residuals. The gate
+sees only the features known at `t`; in `response` the index move enters the ML head after the
+trunk. Changing every target from the test month on leaves the forecasts of a window identical.
+
+**Results** (84 test months; gain in squared error against a forecast of zero, pooled / mean of the
+monthly gains; `results/task3/gains.csv` has every sample and the gains against `structural`):
+
+| Model | `forecast` calls | `forecast` puts | `forecast` all | `response` calls | `response` puts | `response` all |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `structural` | 0.3% / -1.1% | 0.1% / 0.4% | 0.2% / -0.3% | 4.4% / -2.1% | 10.8% / 7.0% | 7.6% / 3.7% |
+| `structural_hw` |  |  |  | 0.8% / -10.8% | 9.3% / 5.6% | 5.0% / -1.5% |
+| `ridge` | 2.6% / 0.7% | 0.9% / 1.0% | 1.8% / 1.1% | 6.4% / 0.5% | 8.9% / 7.8% | 7.7% / 5.1% |
+| `free` | 1.7% / 1.0% | 1.1% / 1.7% | 1.4% / 1.5% | 10.2% / 4.2% | 11.4% / 9.3% | 10.8% / 7.9% |
+| `residual` | 2.8% / 1.1% | 1.0% / 1.7% | 1.9% / 1.5% | 11.2% / 6.0% | 12.9% / 11.3% | 12.0% / 9.7% |
+| `gated` | 2.9% / 1.5% | 0.8% / 1.7% | 1.9% / 1.7% | 10.4% / 4.3% | 12.6% / 10.4% | 11.5% / 8.2% |
+| `gated_vov_weight` | 2.6% / 1.0% | 0.9% / 1.7% | 1.8% / 1.5% |  |  |  |
+| `constant_blend` | 1.5% / 0.9% | 0.9% / 1.7% | 1.2% / 1.5% | 9.8% / 4.0% | 11.5% / 9.0% | 10.7% / 7.8% |
+| `regime_blend` | 2.8% / 1.6% | 0.9% / 1.1% | 1.8% / 1.5% |  |  |  |
+
+* **Tomorrow's innovation is barely predictable** with these features: the best gains are about 2%.
+  The gated network beats the structural forecast by 1.7 points (95% interval 0.6 to 2.8, bootstrap by
+  blocks of 21 days) and cannot be told apart from the ridge (0.1 points, -0.9 to 1.2). Against zero its interval touches
+  zero at the other block lengths, and for puts alone it includes zero.
+* **Given the move of the index, the networks improve on Hull-White**: 3.9 points for `gated` (0.7 to
+  7.5) and 4.5 for `residual` (0.8 to 7.9). The two networks cannot be told apart
+  (0.5 points, -1.0 to 2.1). The advantage is clearer for calls; for puts the interval includes zero.
+* **No measurable benefit of the adaptive gate** over the ungated network or over one constant
+  weight: all those intervals include zero, in both experiments, so the question stays open. The
+  constant blend uses networks trained separately, so it is not a pure test of the adaptive weight. Doubling the weight of the turbulent days
+  and mixing two regime networks do not help either.
+* **A few days matter.** Without the five days of largest squared error the advantage of `gated` in
+  `response` falls from 3.9 to 2.9 points (@@R@@), while the `forecast` figures hardly move.
+
+**Caveats.** Exploratory runs on the same test months informed the design, so the intervals are
+optimistic. The mean of the monthly gains weighs quiet months as much as violent ones and can disagree
+with the pooled gain. The structural gains that Bloch and Jafarov (2026b) report for calls (0.30%
+pooled, -0.84% mean) are close to ours with the lagged return (0.3%, -1.1%) and far from those with
+the same-interval move (4.4%, -2.1%); we infer that they used the lagged return, but the paper does
+not say so.
+
 ## Known limits of the sample
 
 **The sample is selected on the outcome.** The features never look ahead, but whether a row exists
@@ -284,11 +355,14 @@ command line, from this folder:
 
 ```bash
 ~/.venvs/ml-forecast-iv/bin/python notebooks/01_data_and_splits.py
-~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 9 minutes
+~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py          # about 9 minutes
+~/.venvs/ml-forecast-iv/bin/python notebooks/03_iv_innovation.py    # about 30 minutes, then cached
 ```
 
 The Task 1 script also refreshes the panel cached in `data/processed/`, which the other tasks read:
-run it again after changing `config.py`, `data.py` or `features.py`.
+run it again after changing `config.py`, `data.py` or `features.py`. The Task 3 script caches its
+forecasts in `data/processed/innovation_forecasts.parquet`: delete the file to estimate the models
+again.
 
 ## References
 

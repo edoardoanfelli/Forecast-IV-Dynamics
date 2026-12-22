@@ -38,4 +38,18 @@ REGIME_QUANTILE = 0.80  # turbulent: VOV above this quantile of the training win
 REGIME_VIX = 19.0       # alternative definition (Cao, Chen and Hull, 2020)
 SNIPPET_TAU = 0.005     # threshold of the router snippet in the brief
 
+# --- Task 3: innovation of the implied volatility ------------------------------
+INNOVATION_PATH = PROJECT_DIR / "data" / "processed" / "innovation_forecasts.parquet"
+RIDGE_ALPHAS = [0.0, 1e-3, 1e-2, 1e-1, 1.0, 10.0]  # penalty per observation, standardised inputs
+NN_WIDTH = 32             # as in the snippet of the brief
+NN_LR = 1e-3
+NN_WEIGHT_DECAY = 1e-5
+NN_BATCH = 2048
+NN_MAX_EPOCHS = 40
+NN_PATIENCE = 5
+NN_VALID_SHARE = 0.20     # last 20% of the days of the window, as in Bloch and Jafarov (2026b)
+NN_MIN_VALID_DAYS = 5     # a regime with fewer validation days is stopped on the whole validation part
+NN_SEEDS = (0, 1, 2)      # forecasts are averaged over the seeds
+TURBULENT_WEIGHT = 2.0    # weight of the turbulent days in the vol-of-vol weighted variant
+
 SEED = 42
