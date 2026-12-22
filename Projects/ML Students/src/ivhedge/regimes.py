@@ -337,10 +337,14 @@ MODELS: dict[str, Model] = {
 def month_windows(days: pd.DatetimeIndex, train_months: int = cfg.TRAIN_MONTHS, n_test: int = cfg.N_TEST_MONTHS):
     """Rolling windows on the daily index: ``(train_mask, test_mask, test_month)``, as in Task 1.
 
-    The training window is the ``train_months`` calendar months before the test month; in the
-    first windows it starts with the warm-up of the rolling features, so it holds a few days less.
+    As in ``ivhedge.splits``, a day belongs to the month of the next trading day, the day on which
+    its one-day-ahead target is realised. The model of test month ``m`` is frozen at the close of
+    the last day of ``m - 1`` and forecasts from that close onward, so the last day of ``m - 1`` is
+    the first test day. The last day of the sample has no next day and belongs to no window. In the
+    first windows the training part starts with the warm-up of the rolling features.
     """
-    months = days.to_period("M")
+    next_day = pd.Series(days, index=days).shift(-1)
+    months = pd.PeriodIndex(next_day, freq="M")
     last = months.max()
     for k in range(n_test - 1, -1, -1):
         test_month = last - k

@@ -105,7 +105,8 @@ print(metrics.round(3).to_string(index=False))
 
 # %%
 pred_h5 = results["h5"][0]
-yearly = rg.metrics_table(pred_h5.assign(year=pred_h5.index.year), by="year")
+# Years of the test months (the last day of December forecasts January).
+yearly = rg.metrics_table(pred_h5.assign(year=pred_h5["test_month"].str[:4]), by="year")
 yearly.to_csv(OUT / "metrics_by_year_h5.csv", index=False)
 print(yearly.pivot(index="group", columns="model", values="brier").round(3).to_string())
 
@@ -204,7 +205,7 @@ for spec in DEFINITIONS:
         continue
     pred = grid[spec.name][0]
     rows.append({"definition": spec.rule} | rg.definition_profile(pred, reference))
-    years.append(pred.groupby(pred.index.year)["state"].mean().rename(spec.rule))
+    years.append(pred.groupby(pred["test_month"].str[:4])["state"].mean().rename(spec.rule))
 profiles = pd.DataFrame(rows).set_index("definition")
 by_year_share = pd.concat(years, axis=1).T
 profiles.to_csv(OUT / "definitions_profile.csv")
