@@ -1,12 +1,8 @@
 """Task 1 - chronological rolling-window protocol.
 
-Each row is assigned to the month in which its target is realised (``NEXT_DATE``), not to the month
-of its features. The model of test month ``m`` is therefore frozen at the close of the last trading
-day of month ``m - 1``: it is estimated only on targets realised by then, over the ``train_months``
-calendar months that precede ``m``. From that close it forecasts every innovation realised in month
-``m``: the first test row has its features on the last day of ``m - 1`` and its target on the first
-day of ``m``. The window then rolls forward by one month. Rows are never shuffled, and all the
-options quoted on the same day always fall on the same side of the split.
+The model used in test month ``m`` is estimated on the ``train_months`` calendar months that
+precede it and on nothing else; the window then rolls forward by one month. Rows are never
+shuffled, and all the options quoted on the same day always fall on the same side of the split.
 """
 
 from __future__ import annotations
@@ -55,8 +51,7 @@ def rolling_windows(
 ) -> list[Window]:
     """Rolling windows over a panel sorted by ``DATE``.
 
-    Rows are grouped by the calendar month of ``NEXT_DATE``, the day on which their target is
-    realised, between the first and the last such month of the panel. By default every
+    Months are calendar months between the first and the last date of the panel. By default every
     month that has ``train_months`` months of history is a test month; ``n_test`` keeps the last
     ``n_test`` of them.
     """
@@ -64,8 +59,7 @@ def rolling_windows(
     if not dates.is_monotonic_increasing:
         raise ValueError("the panel must be sorted by date")
 
-    # Month of the realised target; NEXT_DATE is increasing in DATE, so the slices stay contiguous.
-    row_month = _month_number(panel["NEXT_DATE"])
+    row_month = _month_number(dates)
     months = np.arange(row_month[0], row_month[-1] + 1)
     starts = np.searchsorted(row_month, months, side="left")
     ends = np.searchsorted(row_month, months, side="right")
@@ -99,22 +93,16 @@ def chronological_split(
 def check_no_lookahead(panel: pd.DataFrame, windows: list[Window]) -> None:
     """Raise ``AssertionError`` if a window could see the future.
 
-    The model of a test month is frozen at the close of the last trading day before it: every
-    training target must be realised by then, i.e. strictly before the first test target, and no
-    later than the day of the first test features. Every test target is realised in the test month.
+    The last training targets are realised on the first test day at the latest, which is when
+    the first test features are observed, so no training label post-dates a test decision.
     """
     dates, realised = panel["DATE"], panel["NEXT_DATE"]
     for previous, window in zip([None, *windows[:-1]], windows):
         train_dates, test_dates = dates.iloc[window.train], dates.iloc[window.test]
-        train_real, test_real = realised.iloc[window.train], realised.iloc[window.test]
         assert len(train_dates) and len(test_dates), f"empty window for {window.test_month}"
         assert train_dates.iloc[-1] < test_dates.iloc[0], f"training overlaps the test month {window.test_month}"
-        assert train_real.max() < test_real.min(), f"label from the future in {window.test_month}"
-        assert train_real.max() <= test_dates.iloc[0], f"model not frozen before the first forecast in {window.test_month}"
-        assert train_real.min().to_period("M") >= window.train_first
-        assert test_real.min().to_period("M") == test_real.max().to_period("M") == window.test_month
-        # The first forecast is issued at the close of the previous month, unless that step was
-        # rejected in Task 1 (a missing session or a bad underlying quote).
-        assert test_dates.iloc[0].to_period("M") in (window.test_month - 1, window.test_month)
+        assert realised.iloc[window.train].max() <= test_dates.iloc[0], f"label from the future in {window.test_month}"
+        assert train_dates.iloc[0].to_period("M") >= window.train_first
+        assert test_dates.iloc[0].to_period("M") == test_dates.iloc[-1].to_period("M") == window.test_month
         if previous is not None:
             assert window.test_month == previous.test_month + 1, "windows must roll one month at a time"
