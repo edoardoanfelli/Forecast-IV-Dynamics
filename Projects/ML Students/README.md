@@ -23,6 +23,7 @@ src/ivhedge/         Python package shared by every task
   splits.py          rolling 36-month training / next-month test protocol
   regimes.py         daily table, regime labels, regime classifiers and router constants (Task 2)
   hmm.py             two-state Gaussian HMM with forward filtering only (Task 2)
+  router.py          PyTorch sigmoid router of the brief, VolatilityRegimeRouter (Task 2)
   plotting.py        chart style
 notebooks/           one script per task, in `# %%` cell format
 results/             tables and figures written by the scripts
@@ -121,8 +122,10 @@ in the brief sits at the 85% quantile of our `VOV` (15% of the days above it).
 
 **Target.** `VOV_d` is a feature, so the target is the regime `h` trading days later, `R_{d+h}`.
 With `h = 1` it is the regime of the step on which the next innovation is realised, which is what
-the router needs; `h = 5` is the harder and more informative variant. A training day is used only
-if its label is observed by the first test day.
+the router needs, and the horizon of every result below unless stated otherwise. `h = 5` is kept
+in appendix only: no task uses it, but it shows what the extra features add once the target is not
+almost pure persistence. A training day is used only if its label is observed by the first test
+day.
 
 **Models.** Two-state Markov persistence (`P(R_{d+h} | R_d)` from the training window); logistic
 regression on `VOV` alone, which is the router itself (`s = b1`, `tau = -b0 / b1`); ridge logistic
@@ -142,11 +145,11 @@ with an embargo of 21 days before them because the rolling statistics on the two
 | VOV, h=1 | ridge logistic | 0.983 | 0.993 | 0.025 | 0.087 |
 | VOV, h=1 | elastic-net logistic | 0.986 | 0.995 | 0.021 | 0.076 |
 | VOV, h=1 | boosted trees | 0.983 | 0.994 | 0.016 | 0.070 |
-| VOV, h=5 | persistence | 0.693 | 0.881 | 0.074 | 0.271 |
-| VOV, h=5 | logistic on VOV (router) | 0.877 | 0.949 | 0.064 | 0.240 |
-| VOV, h=5 | ridge logistic | 0.909 | 0.940 | 0.056 | 0.221 |
-| VOV, h=5 | elastic-net logistic | 0.903 | 0.940 | 0.057 | 0.228 |
-| VOV, h=5 | boosted trees | 0.856 | 0.918 | 0.071 | 0.277 |
+| VOV, h=5 (appendix) | persistence | 0.693 | 0.881 | 0.074 | 0.271 |
+| VOV, h=5 (appendix) | logistic on VOV (router) | 0.877 | 0.949 | 0.064 | 0.240 |
+| VOV, h=5 (appendix) | ridge logistic | 0.909 | 0.940 | 0.056 | 0.221 |
+| VOV, h=5 (appendix) | elastic-net logistic | 0.903 | 0.940 | 0.057 | 0.228 |
+| VOV, h=5 (appendix) | boosted trees | 0.856 | 0.918 | 0.071 | 0.277 |
 | VIX, h=1 | persistence | 0.653 | 0.854 | 0.048 | 0.194 |
 | VIX, h=1 | ridge logistic | 0.872 | 0.975 | 0.041 | 0.133 |
 | VIX, h=1 | elastic-net logistic | 0.876 | 0.976 | 0.040 | 0.131 |
@@ -154,7 +157,7 @@ with an embargo of 21 days before them because the rolling statistics on the two
 * One day ahead the regime changes on only 1.8% of the test days, so every model looks excellent
   and the logistic regression on `VOV` alone is as good as anything else: for the router of
   Tasks 3 and 5 a deterministic sigmoid on `VOV` is enough.
-* Five days ahead the extra features help: the ridge logistic regression has the best Brier score
+* Appendix, five days ahead: the extra features help: the ridge logistic regression has the best Brier score
   and log-loss, and among the days that are still calm it ranks the coming turbulent days best
   (PR-AUC 0.42 against a base rate of 0.05). Besides `VOV`, the largest coefficients are the
   vol-of-vol of VIX, the variance-premium proxy, the 5-day change of `VOV` and the VIX level.
@@ -165,6 +168,11 @@ with an embargo of 21 days before them because the rolling statistics on the two
   `tau = 0.0045` and `s = 4,650` per unit of `VOV`, i.e. about 10 per standard deviation of `VOV`,
   the sharpness of the snippet if `v` is standardised; five days ahead `tau = 0.0048` and a softer
   `s = 2,020`.
+* The router of the brief is `ivhedge.router.VolatilityRegimeRouter`:
+  `rho = sigmoid(s (v - tau) + w'x + b)`, built with `from_logit(tau, s)` and its linear term at
+  zero, so that untrained it is the deterministic router; `tau` and `s` can be made trainable. On
+  the 84 test months it reproduces the logistic regression on `VOV` to within 3e-7. Unlike the
+  snippet, `v` is in its natural units (hence `s` in the thousands) and the constants are estimated.
 
 ### Regime definitions
 
@@ -201,12 +209,25 @@ Skill is the Brier skill score of the best model against persistence (negative: 
 * The HMM finds longer and more frequent turbulent periods (a third of the days, 63% of 2016),
   driven more by the VIX level than by VOV (kappa 0.58 with the VOV label). One day ahead its own
   filter is the best forecast of all; five days ahead the gain shrinks. Its states are re-estimated
-  in each window, so their meaning drifts: the mean VIX of the calm state is about 13 in the median window but up to 18 in some.
+  in each window, so their meaning drifts: the mean VIX of the calm state is about 13 in the
+  median window but up to 18 in some.
 * This only screens the definitions. The choice belongs to Tasks 3 and 4, through the accuracy of
   the IV forecast and of the hedge.
 
+**Carried to Task 3** (all one day ahead): labels VOV above its 80% quantile (main), VOV above its
+70% quantile (sensitivity), the HMM state and VIX at or above 19 (comparison with Cao et al.);
+gates: the deterministic router on `VOV`, the ridge logistic regression (learned gate), the HMM
+filter for the HMM label, and the hard threshold for the variant with two separate estimators.
 The out-of-sample probabilities of every model and label are cached in
-`data/processed/regime_probs.parquet` for the next tasks.
+`data/processed/regime_probs.parquet`, the router constants of each window in
+`results/task2/router_params.csv`.
+
+**Checks.** Every label date is exactly `h` trading days after its feature date; the thresholds and
+the 1,738 main labels recompute exactly from `VOV` and the training quantile of each window;
+truncating the data at the end of a test month leaves the past features, the probabilities of the
+persistence, logistic and LDA models for that month and the HMM filtered states unchanged, so
+nothing looks ahead; the elastic
+net is seeded, so the run is reproducible.
 
 ## Known limits of the sample
 
@@ -257,7 +278,7 @@ command line, from this folder:
 
 ```bash
 ~/.venvs/ml-forecast-iv/bin/python notebooks/01_data_and_splits.py
-~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 8 minutes
+~/.venvs/ml-forecast-iv/bin/python notebooks/02_regimes.py   # about 9 minutes
 ```
 
 The Task 1 script also refreshes the panel cached in `data/processed/`, which the other tasks read:

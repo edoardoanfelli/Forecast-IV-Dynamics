@@ -68,8 +68,11 @@ print(by_year.round(4).to_string())
 # %% [markdown]
 # ## 3. Rolling classification
 #
-# Three label definitions: the main one (VOV above the 80% quantile of the training window, regime
-# of the next day), the same regime five days ahead, and the fixed VIX level of Cao et al. (2020).
+# Main definition: VOV above the 80% quantile of the training window, regime of the next day
+# (`h = 1`). That is the horizon the router needs: it weighs the quiet and turbulent estimators of
+# the innovation realised between `d` and `d+1`. Two more runs are kept for reference: the fixed VIX
+# level of Cao et al. (2020), and, in appendix, the same VOV regime five days ahead, which no task
+# uses but which shows what the extra features add once the target is not almost persistence.
 # Each one runs the five models on the 84 rolling windows of Task 1. Inside a window, the last 20%
 # of the days validate the hyper-parameters (and recalibrate the boosted trees), with an embargo of
 # 21 days before them because rolling statistics on the two sides would overlap.
@@ -97,6 +100,9 @@ print(metrics.round(3).to_string(index=False))
 # `calm today` keeps only the days that are calm at `d`: the question there is whether a model sees
 # turbulence coming before the vol-of-vol crosses the threshold, which persistence cannot do.
 
+# %% [markdown]
+# Appendix: the five-day-ahead run, year by year (Brier score).
+
 # %%
 pred_h5 = results["h5"][0]
 yearly = rg.metrics_table(pred_h5.assign(year=pred_h5.index.year), by="year")
@@ -122,13 +128,36 @@ for key in ("main", "h5"):
     s = results[key][1]["router_s"].median()
     print(f"{key}: median s = {s:,.0f} per unit of VOV, i.e. {s * v_std:.1f} per standard deviation of VOV")
 
+# %% [markdown]
+# The PyTorch router of the brief (`ivhedge.router`), built from the constants of each window with
+# its linear term at zero, must reproduce the out-of-sample probabilities of the logistic regression.
+
 # %%
-coef = results["h5"][1].filter(like="coef_")
-coef.columns = coef.columns.str.removeprefix("coef_")
-coef_summary = pd.DataFrame({"median": coef.median(), "share_positive": (coef > 0).mean()}).sort_values("median")
-coef_summary.to_csv(OUT / "logit_coefficients_h5.csv")
-print("Ridge logistic regression, 5 days ahead, standardised coefficients across the 84 windows:")
-print(coef_summary.round(3).to_string())
+import torch  # noqa: E402
+
+from ivhedge.router import VolatilityRegimeRouter  # noqa: E402
+
+pred, par = results["main"]
+rho = np.empty(len(pred))
+for month, idx in pred.groupby("test_month").indices.items():
+    tau, s = par.loc[month, ["router_tau", "router_s"]]
+    router = VolatilityRegimeRouter.from_logit(len(rg.DAILY_FEATURES), tau=tau, s=s).double()
+    with torch.no_grad():
+        x = torch.zeros(len(idx), len(rg.DAILY_FEATURES), dtype=torch.float64)
+        v = torch.tensor(pred["VOV"].to_numpy()[idx], dtype=torch.float64)
+        rho[idx] = router(x, v).numpy().ravel()
+gap = np.abs(rho - pred["p_router_logit_v"].to_numpy()).max()
+print(f"Largest gap between the PyTorch router and the logistic regression: {gap:.2e}")
+assert gap < 1e-6
+
+# %%
+for key in ("main", "h5"):
+    coef = results[key][1].filter(like="coef_")
+    coef.columns = coef.columns.str.removeprefix("coef_")
+    summary = pd.DataFrame({"median": coef.median(), "share_positive": (coef > 0).mean()}).sort_values("median")
+    summary.to_csv(OUT / f"logit_coefficients_{key}.csv")
+    print(f"Ridge logistic regression, {SPECS[key].name}, standardised coefficients across the 84 windows:")
+    print(summary.round(3).to_string(), "\n")
 
 # %% [markdown]
 # ## 5. Regime definitions
@@ -244,11 +273,10 @@ top.plot(pred.index, tau_daily, color=ORANGE, lw=1.5, label="tau (80% training q
 top.axhline(cfg.SNIPPET_TAU, color=INK_MUTED, lw=1, ls="--", label="snippet threshold 0.005")
 top.set_title("Vol-of-vol and regime threshold")
 top.legend(loc="upper left", ncols=3)
-p5 = results["h5"][0]
-bottom.fill_between(p5.index, 0, p5["label"], step="post", color=GRID, label="turbulent 5 days later")
-bottom.plot(p5.index, p5["p_logit_l2"], color=BLUE, lw=1.0, label="ridge logistic")
-bottom.plot(p5.index, p5["p_persistence"], color=ORANGE, lw=1.0, label="persistence")
-bottom.set_title("Out-of-sample probability of a turbulent regime 5 days ahead")
+bottom.fill_between(pred.index, 0, pred["label"], step="post", color=GRID, label="turbulent next day")
+bottom.plot(pred.index, pred["p_router_logit_v"], color=BLUE, lw=1.0, label="router (logistic on VOV)")
+bottom.plot(pred.index, pred["p_logit_l2"], color=ORANGE, lw=1.0, label="ridge logistic")
+bottom.set_title("Out-of-sample probability of a turbulent regime the next day")
 bottom.set_ylim(0, 1)
 bottom.legend(loc="upper left", ncols=3)
 fig.tight_layout()
@@ -264,7 +292,7 @@ for ax, key in zip(axes, ("main", "h5")):
         b = pd.cut(pred[f"p_{model}"], bins, include_lowest=True)
         cal = pred.groupby(b, observed=True).agg(p=(f"p_{model}", "mean"), y=("label", "mean"))
         ax.plot(cal["p"], cal["y"], marker="o", ms=4, color=color, label=model)
-    ax.set_title(f"Calibration, {SPECS[key].name}")
+    ax.set_title(f"Calibration, {SPECS[key].name}" + (" (appendix)" if key == "h5" else ""))
     ax.set_xlabel("predicted probability")
     ax.set_ylabel("observed frequency")
     ax.legend(loc="upper left")

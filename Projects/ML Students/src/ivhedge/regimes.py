@@ -273,7 +273,9 @@ def _fit_enet(x: np.ndarray, y: np.ndarray, c: float, l1_ratio: float) -> Logist
     extra = {"penalty": "elasticnet"} if "penalty" in inspect.signature(LogisticRegression).parameters else {}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", FutureWarning)
-        return LogisticRegression(C=c, l1_ratio=l1_ratio, solver="saga", max_iter=5000, tol=1e-4, **extra).fit(x, y)
+        return LogisticRegression(
+            C=c, l1_ratio=l1_ratio, solver="saga", max_iter=5000, tol=1e-4, random_state=cfg.SEED, **extra
+        ).fit(x, y)
 
 
 def logit_enet(w: WindowData) -> tuple[np.ndarray, dict]:
