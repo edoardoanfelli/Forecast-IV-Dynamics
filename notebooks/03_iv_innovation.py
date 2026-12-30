@@ -66,9 +66,10 @@ print(parameters.groupby(["experiment", "cp"])[shown].median().round(3).to_strin
 # %% [markdown]
 # ## 3. Gains
 #
-# `Gain = 1 - SSE(model) / SSE(benchmark)`, pooled over the test months (`gain_pooled`, the
-# Gain_HW of the papers) and averaged over them (`gain_mean`). Two benchmarks: the static surface
-# (a forecast of zero) and the structural model of the same experiment.
+# The two gains of the papers, both built on `1 - SSE(model) / SSE(benchmark)`: `gain_hw` sums the
+# squared errors of all the test months before taking the ratio, `gain_mean` averages the ratios of
+# the single months. Each is computed against two benchmarks: the static surface (a forecast of
+# zero) and the structural model of the same experiment.
 
 # %%
 MODELS = {
@@ -92,12 +93,12 @@ for experiment, models in MODELS.items():
             table = iv.gain_table(frame[keep(frame)], models, benchmark)
             tables.append(table.assign(experiment=experiment, sample=sample, benchmark=benchmark or "zero"))
 gains = pd.concat(tables)[
-    ["experiment", "sample", "benchmark", "model", "gain_pooled", "gain_mean", "positive_months", "mean_negative_month"]
+    ["experiment", "sample", "benchmark", "model", "gain_hw", "gain_mean", "positive_months", "mean_negative_month"]
 ]
 gains.to_csv(OUT / "gains.csv", index=False)
 for (experiment, benchmark), g in gains.groupby(["experiment", "benchmark"]):
-    print(f"\n{experiment}, gain against {benchmark} (pooled | mean of the months)")
-    wide = g.pivot(index="model", columns="sample", values=["gain_pooled", "gain_mean"]).loc[MODELS[experiment]]
+    print(f"\n{experiment}, gain against {benchmark} (Gain_HW | Gain_mean)")
+    wide = g.pivot(index="model", columns="sample", values=["gain_hw", "gain_mean"]).loc[MODELS[experiment]]
     print((100 * wide).round(1).to_string())
 
 # %% [markdown]
@@ -105,7 +106,7 @@ for (experiment, benchmark), g in gains.groupby(["experiment", "benchmark"]):
 #
 # About 200 options share each day, so the errors are summed by day and blocks of 21 consecutive
 # trading days are resampled; 5 and 63 days check the sensitivity to the block length. The
-# difference is in pooled gain against zero.
+# difference is in `gain_hw` against zero.
 
 # %%
 PAIRS = {
@@ -143,7 +144,7 @@ significance.to_csv(OUT / "significance.csv", index=False)
 print(significance[(significance["block"] == 21) & (significance["sample"] == "all")].round(4).to_string(index=False))
 
 # %% [markdown]
-# The pooled gain is dominated by a few violent days. The table recomputes it without the five test
+# `gain_hw` is dominated by a few violent days. The table recomputes it without the five test
 # days on which the static surface has the largest squared error (chosen on the benchmark, not on
 # the models), to see how much of each advantage survives.
 
@@ -154,7 +155,7 @@ for experiment, models in MODELS.items():
     worst = (frame["DSIGMA"] ** 2).groupby(frame["NEXT_DATE"]).sum().nlargest(5).index
     rest = frame[~frame["NEXT_DATE"].isin(worst)]
     table = iv.gain_table(rest, models).merge(iv.gain_table(frame, models), on="model", suffixes=("", "_all_days"))
-    trimmed.append(table.assign(experiment=experiment)[["experiment", "model", "gain_pooled_all_days", "gain_pooled", "gain_mean"]])
+    trimmed.append(table.assign(experiment=experiment)[["experiment", "model", "gain_hw_all_days", "gain_hw", "gain_mean"]])
 print("Five worst days:", ", ".join(f"{d:%Y-%m-%d}" for d in sorted(worst)))
 trimmed = pd.concat(trimmed)
 trimmed.to_csv(OUT / "gains_without_worst_days.csv", index=False)

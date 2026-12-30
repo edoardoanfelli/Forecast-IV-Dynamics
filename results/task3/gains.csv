@@ -1,4 +1,4 @@
-experiment,sample,benchmark,model,gain_pooled,gain_mean,positive_months,mean_negative_month
+experiment,sample,benchmark,model,gain_hw,gain_mean,positive_months,mean_negative_month
 forecast,call,zero,structural,0.0025187630385410387,-0.010993547573193244,0.4523809523809524,-0.055815188979201784
 forecast,call,zero,ridge,0.025948820334372513,0.006954957237320992,0.6190476190476191,-0.038978398123269
 forecast,call,zero,free,0.016670624766216724,0.009517776980966296,0.6666666666666666,-0.05654627992187726

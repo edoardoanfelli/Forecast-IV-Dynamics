@@ -393,11 +393,28 @@ def monthly_sse(y: np.ndarray, pred: np.ndarray, month: np.ndarray) -> pd.Series
     return pd.Series((y - pred) ** 2).groupby(month).sum()
 
 
-def gain_table(frame: pd.DataFrame, models: Sequence[str], benchmark: str | None = None) -> pd.DataFrame:
-    """Pooled gain, mean monthly gain and share of positive months against ``benchmark``.
+def gain_mean(sse_model: pd.Series, sse_benchmark: pd.Series) -> float:
+    """Macro-averaged monthly gain, ``mean_t(1 - SSE_model,t / SSE_benchmark,t)``.
 
-    ``Gain = 1 - SSE(model) / SSE(benchmark)``; without a benchmark the reference is the static
-    surface, i.e. a forecast of zero.
+    Every test month has the same weight: it measures how steady the improvement is over time.
+    Both inputs are squared errors summed by month. Bloch and Jafarov (2026b), eq. 2.4.
+    """
+    return float((1 - sse_model / sse_benchmark).mean())
+
+
+def gain_hw(sse_model: pd.Series, sse_benchmark: pd.Series) -> float:
+    """Pooled Hull-White gain, ``1 - sum_t SSE_model,t / sum_t SSE_benchmark,t``.
+
+    Equal to the average of the monthly gains weighted by the benchmark's squared error, so the
+    violent months dominate it. Bloch and Jafarov (2026b), eq. 2.5; Hull and White (2017), eq. 3.
+    """
+    return float(1 - sse_model.sum() / sse_benchmark.sum())
+
+
+def gain_table(frame: pd.DataFrame, models: Sequence[str], benchmark: str | None = None) -> pd.DataFrame:
+    """``gain_hw``, ``gain_mean`` and share of positive months of each model against ``benchmark``.
+
+    Without a benchmark the reference is the static surface, i.e. a forecast of zero.
     """
     y, month = frame["DSIGMA"].to_numpy(), frame["test_month"].to_numpy()
     base = monthly_sse(y, np.zeros_like(y) if benchmark is None else frame[benchmark].to_numpy(), month)
@@ -408,8 +425,8 @@ def gain_table(frame: pd.DataFrame, models: Sequence[str], benchmark: str | None
         rows.append(
             {
                 "model": model,
-                "gain_pooled": 1 - sse.sum() / base.sum(),
-                "gain_mean": gains.mean(),
+                "gain_hw": gain_hw(sse, base),
+                "gain_mean": gain_mean(sse, base),
                 "positive_months": (gains > 0).mean(),
                 "mean_negative_month": gains[gains < 0].mean(),
             }
@@ -420,7 +437,7 @@ def gain_table(frame: pd.DataFrame, models: Sequence[str], benchmark: str | None
 def block_bootstrap(
     frame: pd.DataFrame, model: str, rival: str | None, *, block: int, reps: int = 2000, seed: int = cfg.SEED
 ) -> dict:
-    """Bootstrap of the difference in pooled gain (vs zero) between two models, by blocks of days.
+    """Bootstrap of the difference in ``gain_hw`` (vs zero) between two models, by blocks of days.
 
     The options of a day move together, so the errors are summed by day and contiguous blocks of
     ``block`` trading days are resampled (circular block bootstrap). ``rival=None`` is the zero
