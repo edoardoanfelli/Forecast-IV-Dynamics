@@ -270,8 +270,14 @@ number of options, and the threshold is `1.345 * 1.4826 * MAD` of the structural
 sees only the features known at `t`; in `response` the index move enters the ML head after the
 trunk. Changing every target from the test month on leaves the forecasts of a window identical.
 
-**Results** (84 test months; gain in squared error against a forecast of zero, pooled / mean of the
-monthly gains; `results/task3/gains.csv` has every sample and the gains against `structural`):
+**Results** (84 test months, `Gain_HW` / `Gain_mean` against a forecast of zero;
+`results/task3/gains.csv` has every sample and the gains against `structural`). The two gains of
+the papers answer different questions:
+
+* `Gain_HW = 1 - sum_t SSE_t(model) / sum_t SSE_t(benchmark)` pools the 84 months, so the violent
+  ones dominate: how much of the total squared error is removed.
+* `Gain_mean = mean_t [1 - SSE_t(model) / SSE_t(benchmark)]` gives every month the same weight: how
+  steady the improvement is.
 
 | Model | `forecast` calls | `forecast` puts | `forecast` all | `response` calls | `response` puts | `response` all |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -297,12 +303,11 @@ monthly gains; `results/task3/gains.csv` has every sample and the gains against 
   constant blend uses networks trained separately, so it is not a pure test of the adaptive weight. Doubling the weight of the turbulent days
   and mixing two regime networks do not help either.
 * **A few days matter.** Without the five days of largest squared error the advantage of `gated` in
-  `response` falls from 3.9 to 2.9 points (@@R@@), while the `forecast` figures hardly move.
+  `response` falls from 3.9 to 2.9 points (95% interval 0.6 to 5.2), while the `forecast` figures hardly move.
 
 **Caveats.** Exploratory runs on the same test months informed the design, so the intervals are
-optimistic. The mean of the monthly gains weighs quiet months as much as violent ones and can disagree
-with the pooled gain. The structural gains that Bloch and Jafarov (2026b) report for calls (0.30%
-pooled, -0.84% mean) are close to ours with the lagged return (0.3%, -1.1%) and far from those with
+optimistic. `Gain_mean` weighs quiet months as much as violent ones and can disagree with `Gain_HW`. The structural gains that Bloch and Jafarov (2026b) report for calls (0.30%
+`Gain_HW`, -0.84% `Gain_mean`) are close to ours with the lagged return (0.3%, -1.1%) and far from those with
 the same-interval move (4.4%, -2.1%); we infer that they used the lagged return, but the paper does
 not say so.
 
