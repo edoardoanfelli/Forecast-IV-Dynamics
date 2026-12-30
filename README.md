@@ -12,6 +12,8 @@ The brief is [`Instructions.pdf`](Instructions.pdf) and is organised in five tas
 The methodology follows Bloch and Jafarov (2026a, 2026b). Tasks 1 to 3 are implemented; the other
 tasks build on the same package.
 
+The functions, algorithms and regressions used are defined in the [appendix](APPENDIX.md).
+
 ## Layout
 
 ```
@@ -29,6 +31,7 @@ src/ivhedge/         Python package shared by every task
 notebooks/           one script per task, in `# %%` cell format
 results/             tables and figures written by the scripts
 data/                raw and derived data (not tracked)
+APPENDIX.md          definitions of the methods used
 ```
 
 ## Data
