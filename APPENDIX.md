@@ -220,7 +220,7 @@ vega: $\Delta F - \delta\Delta S \approx \nu z^\top \theta$.
 features are correlated; the intercept is not penalised:
 
 ```math
-\min_{\beta_0, \beta}\; \frac{1}{n} \sum_i (y_i - \beta_0 - \beta^\top x_i)^2 + \lambda \lVert \beta \rVert_2^2
+\hat\theta_ridge =\min_{\beta_0, \beta}\; \frac{1}{n} \sum_i (y_i - \beta_0 - \beta^\top x_i)^2 + \lambda \lVert \beta \rVert_2^2
 ```
 
 $\lambda$ is chosen on validation in `RIDGE_ALPHAS`, which includes 0 (plain OLS). In `response` the
